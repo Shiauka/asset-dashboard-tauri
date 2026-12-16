@@ -25,6 +25,9 @@ import EditTransactionDialog from './EditTransactionDialog'
 import TwrPanel from './TwrPanel'
 import RetirementProgressPanel from './RetirementProgressPanel'
 import RebalanceAssistant from './RebalanceAssistant'
+import LadderPanel from './LadderPanel'
+import { drawdownStatus, tierReached, effectiveTier, applyLadderTargets, ladderOf } from '@/lib/ladder'
+import type { LadderSettings } from '@/lib/types'
 import ChannelInfoDialog from './ChannelInfoDialog'
 import CategorySettingsDialog from './CategorySettingsDialog'
 import EmergencyFundDialog from './EmergencyFundDialog'
@@ -297,8 +300,9 @@ export default function Dashboard() {
 
     async function init() {
       if (isDemo) {
-        stateRef.current = DEMO_STATE
-        setState(DEMO_STATE)
+        const demo = DEMO_STATE
+        stateRef.current = demo
+        setState(demo)
         return
       }
 
@@ -631,11 +635,43 @@ ${detail}`)) return
     editState(next)
   }, [editState])
 
+  // 防禦桶階梯：持股距高點的跌幅 → 這一輪第幾階 → 調整後的目標比例（只用來算畫面，不存進持倉）
+  const ladderInfo = useMemo(() => {
+    if (!state) return null
+    const dd = drawdownStatus(state)
+    const reached = dd.ok ? tierReached(dd.drawdown, ladderOf(state).tiers) : 0
+    const tier = effectiveTier(state, dd)
+    return { dd, reached, tier }
+  }, [state])
+  const calcState = useMemo(() => {
+    if (!state || !ladderInfo) return state
+    return ladderOf(state).enabled ? applyLadderTargets(state, ladderInfo.tier) : state
+  }, [state, ladderInfo])
+
+  // 這一輪碰到的最深階數自動記下來（只有啟用時），跌回去再漲上來，目標也不會立刻彈回
+  useEffect(() => {
+    if (!state || !ladderInfo || state.is_sample) return
+    if (busyRef.current || (rootDirRef.current && writeBlockRef.current)) return // 存檔被擋或進行中，不要自己去改檔
+    const L = ladderOf(state)
+    if (L.enabled && ladderInfo.dd.ok && (L.manual_tier === undefined || L.manual_tier === null)) {
+      const wantPeak = ladderInfo.tier > 0
+        ? (L.round_peak ?? { value_twd: ladderInfo.dd.high, date: new Date().toISOString().slice(0, 10) })
+        : undefined
+      if (ladderInfo.tier !== L.round_tier || !!wantPeak !== !!L.round_peak) {
+        const { round_peak: _drop, ...rest } = L
+        editState({ ...state, ladder: { ...rest, round_tier: ladderInfo.tier, ...(wantPeak ? { round_peak: wantPeak } : {}) } })
+      }
+    }
+  }, [state, ladderInfo, editState])
+  const handleLadderChange = (next: LadderSettings) => {
+    if (state) editState({ ...state, ladder: next })
+  }
+
   // All per-state derivations in one memo — recomputed only when `state` changes,
   // not on every unrelated re-render (tab switch, blur toggle, dialog open). Must sit
   // above the early return to satisfy the rules of hooks.
   const derived = useMemo(() => {
-    if (!state) return null
+    if (!state || !calcState) return null
     const devThreshold = state.retirement.rebalance_threshold_pct ?? 5
     const total = totalAssetsTwd(state)
     // 緊急備用金是釘住的絕對金額，不參與配置比例；investable 才是各項比例的分母
@@ -643,7 +679,7 @@ ${detail}`)) return
     const investable = investableTotalTwd(state)
     const reserveTarget = state.emergency_fund?.target_twd ?? 0
     const byCurrency = assetsByCurrency(state)
-    const cats = categorySummaries(state)
+    const cats = categorySummaries(calcState)
     // 總覽只顯示「有市值或有設目標」的桶；純空桶（剛新增、還沒放東西）不顯示，與持倉桶視圖一致。
     const visibleCats = cats.filter(c => c.value_twd > 0 || c.target_pct > 0)
     const { birth_year, retirement_age, target_amount_twd, monthly_contribution_wan } = state.retirement
@@ -659,7 +695,7 @@ ${detail}`)) return
       byCurrency,
       cats,
       visibleCats,
-      rebalance: rebalanceRows(state),
+      rebalance: rebalanceRows(calcState),
       devThreshold,
       deviatingBuckets: cats.filter(
         c => c.target_pct > 0 && Math.abs(c.actual_pct - c.target_pct) >= devThreshold,
@@ -671,7 +707,7 @@ ${detail}`)) return
       reqReturn: requiredAnnualReturn(total, target_amount_twd, yearsLeft, monthly_contribution_wan * 10000 * 12),
       barData: visibleCats.map(c => ({ name: c.name, 實際: parseFloat(c.actual_pct.toFixed(2)), 目標: c.target_pct })),
     }
-  }, [state])
+  }, [state, calcState])
 
   // categoryDrillDown is the only drill cost; cats.find for the meta is trivial (≤5 items).
   const drillItems = useMemo(
@@ -1072,7 +1108,17 @@ ${detail}`)) return
 
         {/* ── Tab 5: 再平衡 ── */}
         <TabsContent value="rebalance" className="space-y-4">
-          <RebalanceAssistant state={state} blurred={blurred} onThresholdChange={handleThresholdChange} />
+          {ladderInfo && (
+            <LadderPanel
+              state={state}
+              dd={ladderInfo.dd}
+              tier={ladderInfo.tier}
+              reached={ladderInfo.reached}
+              blurred={blurred}
+              onChange={handleLadderChange}
+            />
+          )}
+          <RebalanceAssistant state={calcState ?? state} blurred={blurred} onThresholdChange={handleThresholdChange} />
           {(() => {
             const fx = state.exchange_rate
             const isTWD = rebalanceCcy === 'TWD'

@@ -98,6 +98,29 @@ export interface EmergencyFund {
   account_ids: string[]   // 認列帳戶（CashAccount.id）；空陣列＝尚未指定，視為 0
 }
 
+// 防禦桶階梯（EP74）。持股從高點跌到某條線，防禦桶目標比例就依「用掉幾成」往下調。
+export interface LadderTier {
+  drawdown_pct: number   // 持股距高點跌幾 %（正數，例如 15）
+  used_pct: number       // 到這一階，防禦桶累計用掉幾 %（例如 20）。沒有自訂 targets 時用這個自動算
+  // 自訂這一檔的各桶目標比例（桶 id → %，加總 100）。有填就以它為準，不看 used_pct
+  targets?: Record<string, number>
+  // 漲回來時：持股回到離高點幾 % 以內，這一階退回上一階。沒填就用 restore_pct
+  exit_pct?: number
+  // 漲回到 exit_pct 以內時換成哪一階（0＝平時）。沒填＝退回上一階
+  exit_to?: number
+}
+export interface LadderSettings {
+  basis?: 'stock' | 'total'        // 從哪個高點回落算起：持股（預設）或可配置總資產
+  enabled: boolean                 // 開了才把調整後的目標比例用在再平衡與缺口分析
+  tiers: LadderTier[]
+  lookback_months?: number         // 高點只看最近幾個月（預設 12）；0＝不限
+  restore_pct: number              // 持股回到離高點幾 % 以內，這一輪結束、目標比例還原
+  manual_tier?: number | null      // 手動指定第幾階（0＝平時）；沒有／null＝依跌幅自動判斷
+  round_peak?: { value_twd: number; date: string } // 這一輪起跌時固定住的高點（自動記；漲回退出線用它算，可以是「高過高點多少」）
+  round_tier: number               // 這一輪已碰到的最深階數（自動記，也可手動改）
+  peak_override?: { value_twd: number; date: string }  // 手動輸入的歷史高點（持股市值）
+}
+
 export interface AppState {
   exchange_rate: number
   holdings: Holding[]
@@ -109,6 +132,8 @@ export interface AppState {
   categories?: CategoryDef[]
   // 緊急備用金。可選：未設定 = 不啟用，所有計算與加入此功能前完全相同。
   emergency_fund?: EmergencyFund
+  // 防禦桶階梯。可選：沒設定＝停用，所有計算與加入此功能前完全相同。
+  ladder?: LadderSettings
   // 示範資料（全新使用者看到的範例）。為 true 時不會自動寫入資料夾。
   is_sample?: boolean
 }

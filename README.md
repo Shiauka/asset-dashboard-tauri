@@ -10,8 +10,8 @@
 
 | 平台 | 版本 | 下載 |
 |------|------|------|
-| Windows 10 / 11 | v1.1.0 | [asset-dashboard_1.1.0_x64-setup.exe](https://github.com/Shiauka/asset-dashboard-tauri/releases/download/v1.1.0/asset-dashboard_1.1.0_x64-setup.exe) |
-| macOS（Apple 晶片） | v1.1.0 | [asset-dashboard_1.1.0_aarch64.dmg](https://github.com/Shiauka/asset-dashboard-tauri/releases/download/v1.1.0/asset-dashboard_1.1.0_aarch64.dmg) |
+| Windows 10 / 11 | v1.2.0 | [asset-dashboard_1.2.0_x64-setup.exe](https://github.com/Shiauka/asset-dashboard-tauri/releases/download/v1.2.0/asset-dashboard_1.2.0_x64-setup.exe) |
+| macOS（Apple 晶片） | v1.2.0 | [asset-dashboard_1.2.0_aarch64.dmg](https://github.com/Shiauka/asset-dashboard-tauri/releases/download/v1.2.0/asset-dashboard_1.2.0_aarch64.dmg) |
 
 所有版本：[Releases 頁面](https://github.com/Shiauka/asset-dashboard-tauri/releases)
 
@@ -28,6 +28,7 @@
 | 績效分析 | 時間加權報酬率（TWR）計算，區隔投入資金與投資報酬；報酬率同時顯示**損益金額**（期末資產−期初資產−當期淨存入），含累計 / 今年 / 近一年，以及各年度、各月度的損益金額 |
 | 退休規劃 | 設定目標金額、退休年齡、月投入，自動計算達成進度與所需年化報酬率，含退休軌跡圖；年度／月度里程碑以「**計畫 vs 實際**」呈現（計畫值錨定開始追蹤日，對照實際快照算出領先/落後計畫的金額） |
 | 再平衡分析 | 計算各標的缺口（萬元 / 股數），支援台幣 / 美金帳戶分開檢視；偏離警示門檻可自訂（預設 5%，依個人風險偏好調整）；新資金分配助手可選擇「另外從防禦桶提領」一筆金額併入分配池（內部重新分配，不虛增總資產，低於防禦桶目標時會自動優先補回） |
+| 防禦桶階梯 | 股市從高點下跌時，依你自訂的跌幅階梯動用防禦桶加碼股票，漲回後再依自訂規則換回；可自動或手動選階，只調整目標比例並在再平衡分頁給買賣建議，不會自動動帳（預設關閉） |
 | 持倉明細 | 管理股票與現金帳戶，自訂目標配置比例；可切換「損益視圖」——顯示每檔持倉的均攤成本（WAC）、未實現損益金額與損益百分比 |
 | 交易紀錄 | 買入、賣出、現金轉帳、**股息收入**完整記錄，支援編輯與刪除（自動回溯調整歷史快照） |
 
