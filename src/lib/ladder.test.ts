@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { roundDrawdown, ladderOf, drawdownStatus, tierReached, effectiveTier, applyLadderTargets, DEFAULT_LADDER, ladderDefenseTarget } from './ladder'
+import { roundDrawdown, ladderOf, drawdownStatus, tierReached, effectiveTier, applyLadderTargets, DEFAULT_LADDER, ladderDefenseTarget, makeRoundPeak, localDateStr } from './ladder'
 import { categorySummaries } from './calc'
 import type { AppState } from './types'
 
@@ -169,5 +169,31 @@ describe('ladder', () => {
     expect(drawdownStatus(s, '2026-06-01').drawdown).toBeCloseTo(-0.2, 3)
     s.ladder = { ...DEFAULT_LADDER, lookback_months: 0 }
     expect(drawdownStatus(s, '2026-06-01').drawdown).toBeCloseTo(-0.84, 3)
+  })
+})
+
+describe('審查後修正', () => {
+  const total = (st: AppState) => st.holdings.reduce((a, h) => a + h.target_pct, 0) + st.cash_accounts.reduce((a, c) => a + (c.target_pct ?? 0), 0)
+  it('同一天買股：記下高點前後的買賣都只算一次', () => {
+    const s = mk()
+    s.transactions = [{ id: 'a', date: '2026-12-17', type: 'buy', symbol: 'A', amount: 100, currency: 'TWD' } as never]
+    const rp = makeRoundPeak(s, 1100, '2026-12-17') // 1100 已含今天稍早買的 100
+    s.ladder = { ...DEFAULT_LADDER, round_peak: rp }
+    expect(roundDrawdown(s, 1100, 0, '2026-12-17')).toBeCloseTo(0, 5) // 基準仍是 1100
+    s.transactions.push({ id: 'b', date: '2026-12-17', type: 'buy', symbol: 'A', amount: 300, currency: 'TWD' } as never)
+    expect(roundDrawdown(s, 1400, 0, '2026-12-17')).toBeCloseTo(0, 5) // 稍後再買 300，基準 1400
+  })
+  it('本地日期格式', () => {
+    expect(localDateStr(new Date(2026, 11, 3))).toBe('2026-12-03')
+  })
+  it('自訂目標缺桶或多桶 → 退回自動算法，合計不變', () => {
+    const s = mk()
+    const base = total(s)
+    s.ladder = { ...DEFAULT_LADDER, tiers: [{ drawdown_pct: 15, used_pct: 20, targets: { core: 90, newcat: 10 } }] }
+    expect(total(applyLadderTargets(s, 1))).toBeCloseTo(base, 1)
+    s.ladder = { ...DEFAULT_LADDER, tiers: [{ drawdown_pct: 15, used_pct: 20, targets: { core: 100 } }] }
+    expect(total(applyLadderTargets(s, 1))).toBeCloseTo(base, 1)
+    s.ladder = { ...DEFAULT_LADDER, tiers: [{ drawdown_pct: 15, used_pct: 20, targets: { core: 84, defensive: 16 } }] }
+    expect(total(applyLadderTargets(s, 1))).toBeCloseTo(base, 1)
   })
 })

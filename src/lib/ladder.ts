@@ -247,6 +247,24 @@ export function roundDrawdown(state: AppState, value: number, fallback: number, 
   return ref > 0 ? value / ref - 1 : fallback
 }
 
+/** 本地時間的日期（YYYY-MM-DD），不要用 UTC（台灣凌晨會差一天）。 */
+export function localDateStr(d = new Date()): string {
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
+}
+
+/**
+ * 記下「這一輪起跌的高點」。日期記成今天的前一天、金額扣掉今天（含）以後的買賣，
+ * 這樣今天稍後才做的買賣、以及今天已經做過的買賣，之後都只會被算一次。
+ */
+export function makeRoundPeak(state: AppState, high: number, today: string = localDateStr()): { value_twd: number; date: string } {
+  const d = new Date(today + 'T00:00:00Z')
+  d.setUTCDate(d.getUTCDate() - 1)
+  const prev = d.toISOString().slice(0, 10)
+  return { value_twd: high - stockFlowsBetween(state, prev, '9999-12-31'), date: prev }
+}
+
 export function effectiveTier(state: AppState, dd: DrawdownStatus): number {
   const L = ladderOf(state)
   // 手動指定：照使用者選的，不看跌幅
@@ -288,7 +306,13 @@ export function applyLadderTargets(state: AppState, tier: number): AppState {
   const L = ladderOf(state)
   const custom = L.tiers[Math.min(tier, L.tiers.length) - 1]?.targets
   // 自訂比例合計不是 100 就不採用，退回自動算法，免得給出錯的買賣建議
-  if (custom && Math.abs(Object.values(custom).reduce((a, b) => a + b, 0) - 100) < 0.5) return applyBucketTargets(state, custom)
+  if (custom && Math.abs(Object.values(custom).reduce((a, b) => a + b, 0) - 100) < 0.5) {
+    // 套用後各項目標合計必須跟原本一樣；缺桶、多桶（桶沒有持倉）都會對不上，這時退回自動算法
+    const applied = applyBucketTargets(state, custom)
+    const total = (st: AppState) =>
+      st.holdings.reduce((a, h) => a + h.target_pct, 0) + st.cash_accounts.reduce((a, c) => a + (c.target_pct ?? 0), 0)
+    if (Math.abs(total(applied) - total(state)) < 0.3) return applied
+  }
   const def = defensiveCategoryIds(state)
   const baseDef = defensiveTargetPct(state)
   const newDef = ladderDefenseTarget(baseDef, L.tiers, tier)

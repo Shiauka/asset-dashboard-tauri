@@ -26,7 +26,7 @@ import TwrPanel from './TwrPanel'
 import RetirementProgressPanel from './RetirementProgressPanel'
 import RebalanceAssistant from './RebalanceAssistant'
 import LadderPanel from './LadderPanel'
-import { drawdownStatus, tierReached, effectiveTier, applyLadderTargets, ladderOf } from '@/lib/ladder'
+import { drawdownStatus, tierReached, effectiveTier, applyLadderTargets, ladderOf, makeRoundPeak } from '@/lib/ladder'
 import type { LadderSettings } from '@/lib/types'
 import ChannelInfoDialog from './ChannelInfoDialog'
 import CategorySettingsDialog from './CategorySettingsDialog'
@@ -655,7 +655,7 @@ ${detail}`)) return
     const L = ladderOf(state)
     if (L.enabled && ladderInfo.dd.ok && (L.manual_tier === undefined || L.manual_tier === null)) {
       const wantPeak = ladderInfo.tier > 0
-        ? (L.round_peak ?? { value_twd: ladderInfo.dd.high, date: new Date().toISOString().slice(0, 10) })
+        ? (L.round_peak ?? makeRoundPeak(state, ladderInfo.dd.high))
         : undefined
       if (ladderInfo.tier !== L.round_tier || !!wantPeak !== !!L.round_peak) {
         const { round_peak: _drop, ...rest } = L

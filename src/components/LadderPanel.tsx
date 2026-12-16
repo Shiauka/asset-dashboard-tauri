@@ -42,12 +42,13 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
 
   const patchTier = (i: number, patch: Partial<LadderTier>) =>
     onChange({ ...L, tiers: L.tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)) })
-  const numOk = (v: string, max = 100) => { const n = parseFloat(v); return isFinite(n) && n >= 0 && n <= max ? n : null }
+  const numOk = (v: string, max = 100, min = 0) => { const n = parseFloat(v); return isFinite(n) && n >= min && n <= max ? n : null }
 
   const setBucket = (i: number, cat: string, v: string) => {
     const n = numOk(v)
     if (n === null) return
     const cur = Object.fromEntries(Object.entries(tierBucketTargets(state, i + 1)).map(([k, x]) => [k, Math.round(x * 10) / 10]))
+    if (cur[cat] === n) return // 沒改就不動（免得自動算的階被存成自訂）
     patchTier(i, { targets: { ...cur, [cat]: n } })
   }
   const addTier = () => {
@@ -218,11 +219,11 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
                     <td className="py-2">第 {i + 1} 階</td>
                     <td className="text-right">
                       <Input key={`d${i}-${t.drawdown_pct}`} type="number" className="w-16 h-7 ml-auto" defaultValue={t.drawdown_pct}
-                        onBlur={e => { const n = numOk(e.target.value, 95); if (n !== null) patchTier(i, { drawdown_pct: n }) }} />
+                        onBlur={e => { const n = numOk(e.target.value, 95, 1); if (n !== null && n !== t.drawdown_pct) patchTier(i, { drawdown_pct: n }) }} />
                     </td>
                     <td className="text-right">
                       <Input key={`e${i}-${exitPctOf(L, i + 1)}`} type="number" className="w-16 h-7 ml-auto" defaultValue={exitPctOf(L, i + 1)}
-                        onBlur={e => { const n = parseFloat(e.target.value); if (isFinite(n) && n >= -100 && n <= 90) patchTier(i, { exit_pct: n }) }} />
+                        onBlur={e => { const n = parseFloat(e.target.value); if (isFinite(n) && n >= -100 && n <= 90 && n !== exitPctOf(L, i + 1)) patchTier(i, { exit_pct: n }) }} />
                     </td>
                     <td className="text-right">
                       <select key={`t${i}-${exitToOf(L, i + 1)}`} className="h-7 rounded border bg-background px-1 text-xs" defaultValue={exitToOf(L, i + 1)}
@@ -234,7 +235,8 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
                       <Input key={`u${i}-${t.used_pct}-${!!t.targets}`} type="number" className="w-16 h-7 ml-auto" defaultValue={t.targets ? Math.round((1 - (m[defId] ?? 0) / (baseDef || 1)) * 100) : t.used_pct}
                         onBlur={e => {
                           const n = numOk(e.target.value)
-                          if (n === null) return
+                          const shown = t.targets ? Math.round((1 - (m[defId] ?? 0) / (baseDef || 1)) * 100) : t.used_pct
+                          if (n === null || n === shown) return
                           const { targets: _x, ...rest } = t
                           onChange({ ...L, tiers: L.tiers.map((x, j) => (j === i ? { ...rest, used_pct: n } : x)) })
                         }} />
