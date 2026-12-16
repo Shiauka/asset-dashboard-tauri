@@ -64,12 +64,16 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
   }
   const removeTier = (i: number) => {
     if (L.tiers.length <= 1) return
-    const tiers = L.tiers.filter((_, j) => j !== i)
+    const k = i + 1 // 被刪的是第 k 階：後面的階往前一格，指到它的「換成哪一階」改指前一階
+    const shift = (n: number) => (n > k ? n - 1 : n === k ? k - 1 : n)
+    const tiers = L.tiers
+      .filter((_, j) => j !== i)
+      .map(t => (t.exit_to === undefined ? t : { ...t, exit_to: shift(t.exit_to) }))
     onChange({
       ...L,
       tiers,
-      round_tier: Math.min(L.round_tier, tiers.length),
-      manual_tier: manual ? Math.min(L.manual_tier as number, tiers.length) : L.manual_tier,
+      round_tier: Math.min(shift(L.round_tier), tiers.length),
+      manual_tier: manual ? Math.min(shift(L.manual_tier as number), tiers.length) : L.manual_tier,
     })
   }
   const pickMode = (t: number | null) =>
@@ -219,7 +223,12 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
                     <td className="py-2">第 {i + 1} 階</td>
                     <td className="text-right">
                       <Input key={`d${i}-${t.drawdown_pct}`} type="number" className="w-16 h-7 ml-auto" defaultValue={t.drawdown_pct}
-                        onBlur={e => { const n = numOk(e.target.value, 95, 1); if (n !== null && n !== t.drawdown_pct) patchTier(i, { drawdown_pct: n }) }} />
+                        onBlur={e => { const n = numOk(e.target.value, 95, 1)
+                          const lo = L.tiers[i - 1]?.drawdown_pct ?? 0
+                          const hi = L.tiers[i + 1]?.drawdown_pct ?? 100
+                          // 每一階要比上一階深、比下一階淺，不能相同
+                          if (n === null || n <= lo || n >= hi) { e.target.value = String(t.drawdown_pct); return }
+                          if (n !== t.drawdown_pct) patchTier(i, { drawdown_pct: n }) }} />
                     </td>
                     <td className="text-right">
                       <Input key={`e${i}-${exitPctOf(L, i + 1)}`} type="number" className="w-16 h-7 ml-auto" defaultValue={exitPctOf(L, i + 1)}
@@ -269,7 +278,7 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
             </tbody>
           </table>
           <div className="mt-2 flex items-center gap-3 flex-wrap">
-            <Button variant="outline" size="sm" onClick={addTier}>＋ 新增一階</Button>
+            <Button variant="outline" size="sm" disabled={(L.tiers[L.tiers.length - 1]?.drawdown_pct ?? 0) >= 90} onClick={addTier}>＋ 新增一階</Button>
             <span className="text-xs text-muted-foreground">
               改「累計動用」，各桶比例會自動算（防禦桶縮小，省下的照其他桶原本比例分）；直接改各桶比例＝自訂，合計要 100。
             </span>
