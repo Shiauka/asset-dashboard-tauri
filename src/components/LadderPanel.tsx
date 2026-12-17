@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { fmtPct } from '@/lib/utils'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -175,13 +176,13 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
               <div className="absolute inset-y-0 left-0 rounded bg-red-400/70" style={{ width: `${barPct}%` }} />
               {L.tiers.map((t, i) => (
                 <div key={i} className="absolute -top-1 bottom-[-4px] w-px bg-foreground/60"
-                  style={{ left: `${Math.min(100, (t.drawdown_pct / maxLine) * 100)}%` }} title={`−${t.drawdown_pct}%`} />
+                  style={{ left: `${Math.min(100, (t.drawdown_pct / maxLine) * 100)}%` }} title={`−${fmtPct(t.drawdown_pct)}%`} />
               ))}
             </div>
             <div className="relative h-4 text-[10px] text-muted-foreground">
               {L.tiers.map((t, i) => (
                 <span key={i} className="absolute -translate-x-1/2" style={{ left: `${Math.min(100, (t.drawdown_pct / maxLine) * 100)}%` }}>
-                  −{t.drawdown_pct}%
+                  −{fmtPct(t.drawdown_pct)}%
                 </span>
               ))}
             </div>
@@ -310,7 +311,7 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
               const end = resolveExit(L, i + 1)
               return (
                 <p key={i}>
-                  ・在第 {i + 1} 階時，{exitPctOf(L, i + 1) < 0 ? `漲到比這輪起跌的高點還高 ${-exitPctOf(L, i + 1)}%` : `跌幅回到 ${exitPctOf(L, i + 1)}% 以內`} → 換成{tierName(end)}
+                  ・在第 {i + 1} 階時，{exitPctOf(L, i + 1) < 0 ? `漲到比這輪起跌的高點還高 ${fmtPct(-exitPctOf(L, i + 1))}%` : `跌幅回到 ${fmtPct(exitPctOf(L, i + 1))}% 以內`} → 換成{tierName(end)}
                   （防禦桶目標 {(tierBucketTargets(state, end)[defId] ?? 0).toFixed(1)}%）
                   {end !== to && `。原本設定是先退到${tierName(to)}，但${tierName(to)}的退出線也已經到了，所以連續退到${tierName(end)}`}。
                 </p>

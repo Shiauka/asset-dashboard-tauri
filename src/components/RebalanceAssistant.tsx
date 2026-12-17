@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
+import { fmtPct } from '@/lib/utils'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { AppState } from '@/lib/types'
 import { computeNewMoneyAllocation, totalAssetsTwd, defensiveBucketValueTwd, investableTotalTwd, emergencyFundTwd } from '@/lib/calc'
@@ -216,7 +217,7 @@ export default function RebalanceAssistant({ state, blurred, onThresholdChange }
                           <B>{fmt(r.current_value_twd / 10000, 1)} 萬</B>
                         </td>
                         <td className="text-right pr-4 text-muted-foreground">
-                          {r.target_pct > 0 ? `${r.target_pct}%` : '—'}
+                          {r.target_pct > 0 ? `${fmtPct(r.target_pct)}%` : '—'}
                         </td>
                         <td className="text-right pr-4 font-semibold text-emerald-600">
                           {r.buy_amount_twd > 0

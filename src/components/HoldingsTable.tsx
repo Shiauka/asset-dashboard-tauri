@@ -5,6 +5,7 @@ import { Trash2, LayoutGrid, Columns2, TrendingUp } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { fmtPct } from '@/lib/utils'
 import type { AppState, Category, Currency } from '@/lib/types'
 import { holdingValueTwd, getCategories, computeCostBases } from '@/lib/calc'
 import {
@@ -54,7 +55,7 @@ function SectionHeader({ name, color, total, targetPct, amtClass = '' }: { name:
       <div className="flex items-center gap-2">
         <span className="text-sm font-semibold" style={{ color }}>{name}</span>
         {targetPct > 0 && (
-          <span className="text-xs text-muted-foreground font-medium">目標 {targetPct}%</span>
+          <span className="text-xs text-muted-foreground font-medium">目標 {fmtPct(targetPct)}%</span>
         )}
       </div>
       <span className={`text-sm font-bold text-foreground ${amtClass}`}>{fmt(total / 10000, 1)} 萬</span>
@@ -193,7 +194,7 @@ export default function HoldingsTable({ state, onUpdate, blurred = false }: Prop
             className="text-xs hover:underline w-full text-right block"
             title="點擊修改目標%">
             {h.target_pct > 0
-              ? <span className="text-muted-foreground">{h.target_pct}%</span>
+              ? <span className="text-muted-foreground">{fmtPct(h.target_pct)}%</span>
               : <span className="text-muted-foreground/30">—</span>}
           </button>
         )}
@@ -261,7 +262,7 @@ export default function HoldingsTable({ state, onUpdate, blurred = false }: Prop
             className="text-xs hover:underline w-full text-right block"
             title="點擊修改目標%">
             {(c.target_pct ?? 0) > 0
-              ? <span className="text-muted-foreground">{c.target_pct}%</span>
+              ? <span className="text-muted-foreground">{fmtPct(c.target_pct)}%</span>
               : <span className="text-muted-foreground/30">—</span>}
           </button>
         )}
@@ -348,7 +349,7 @@ export default function HoldingsTable({ state, onUpdate, blurred = false }: Prop
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold" style={{ color: cashColor }}>{cashName}</span>
                 {defTargetPct > 0 && (
-                  <span className="text-xs text-muted-foreground font-medium">目標 {defTargetPct}%</span>
+                  <span className="text-xs text-muted-foreground font-medium">目標 {fmtPct(defTargetPct)}%</span>
                 )}
               </div>
               <span className={`text-sm font-bold text-foreground ${amtClass}`}>{fmt((cashTotal + holdingTotal) / 10000, 1)} 萬</span>

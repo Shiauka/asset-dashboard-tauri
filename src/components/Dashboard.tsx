@@ -31,6 +31,7 @@ import type { LadderSettings } from '@/lib/types'
 import ChannelInfoDialog from './ChannelInfoDialog'
 import CategorySettingsDialog from './CategorySettingsDialog'
 import EmergencyFundDialog from './EmergencyFundDialog'
+import { fmtPct } from '@/lib/utils'
 
 const fmt = (n: number, digits = 0) =>
   new Intl.NumberFormat('zh-TW', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n)
@@ -705,7 +706,7 @@ ${detail}`)) return
       remaining: target_amount_twd - total,
       yearsLeft,
       reqReturn: requiredAnnualReturn(total, target_amount_twd, yearsLeft, monthly_contribution_wan * 10000 * 12),
-      barData: visibleCats.map(c => ({ name: c.name, 實際: parseFloat(c.actual_pct.toFixed(2)), 目標: c.target_pct })),
+      barData: visibleCats.map(c => ({ name: c.name, 實際: parseFloat(c.actual_pct.toFixed(2)), 目標: fmtPct(c.target_pct) })),
     }
   }, [state, calcState])
 
@@ -873,7 +874,7 @@ ${detail}`)) return
           <AlertTriangle size={16} className="text-amber-500 mt-0.5 flex-shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
-              再平衡提醒：{deviatingBuckets.length} 個桶子偏離目標超過 {devThreshold}%
+              再平衡提醒：{deviatingBuckets.length} 個桶子偏離目標超過 {fmtPct(devThreshold)}%
             </p>
             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
               {deviatingBuckets.map(c => {
@@ -1070,7 +1071,7 @@ ${detail}`)) return
                         <Badge variant="outline" className="text-xs px-1" style={{ borderColor: c.color, color: c.color }}>
                           {c.actual_pct.toFixed(1)}%
                         </Badge>
-                        <Badge variant="secondary" className="text-xs px-1">目標 {c.target_pct}%</Badge>
+                        <Badge variant="secondary" className="text-xs px-1">目標 {fmtPct(c.target_pct)}%</Badge>
                       </div>
                     </button>
                   ))}
@@ -1248,7 +1249,7 @@ ${detail}`)) return
                                 <span className="text-xs text-muted-foreground ml-1">{r.name}</span>
                               </td>
                               <td className="text-right pr-4"><A>{fmtCurrentValue(r)}</A></td>
-                              <td className="text-right pr-4">{r.target_pct > 0 ? `${r.target_pct}%` : '—'}</td>
+                              <td className="text-right pr-4">{r.target_pct > 0 ? `${fmtPct(r.target_pct)}%` : '—'}</td>
                               <td className={`text-right pr-4 text-xs font-medium ${offsetColor}`}>{offsetLabel}</td>
                               <td className="text-right pr-4">{r.target_pct > 0 ? <A>{fmtTargetValue(r)}</A> : '—'}</td>
                               <td className={`text-right pr-4 font-medium ${isPos ? 'text-emerald-600' : 'text-red-500'}`}>
