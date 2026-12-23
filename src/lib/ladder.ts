@@ -109,14 +109,18 @@ function snapshotStockValue(state: AppState, snap: DailySnapshot): number | null
  * 「進出持股整體的錢」：買持股＝＋、賣持股＝－（持股各桶之間互換，買賣相抵＝0）。
  * 外部新資金買股、從防禦桶轉去買股，都是＋；賣股補回防禦桶是－。
  */
-/** 交易當天用的匯率：取當天（或之前最近一張）快照的匯率，沒有就用現在的。 */
+/** 交易當天用的匯率：取當天（或之前最近一張）快照的匯率；比所有快照都早就用最早一張（固定值，不會每天跟著跑）；都沒有才用現在的。 */
 function fxOn(state: AppState, date: string): number {
-  let fx = state.exchange_rate
+  let fx: number | undefined
   let best = ''
+  let firstFx: number | undefined
+  let firstDate = '9999-12-31'
   for (const s of state.snapshots ?? []) {
-    if (s.exchange_rate && s.date <= date && s.date >= best) { best = s.date; fx = s.exchange_rate }
+    if (!s.exchange_rate) continue
+    if (s.date <= date && s.date >= best) { best = s.date; fx = s.exchange_rate }
+    if (s.date < firstDate) { firstDate = s.date; firstFx = s.exchange_rate }
   }
-  return fx
+  return fx ?? firstFx ?? state.exchange_rate
 }
 
 function stockFlowTwd(state: AppState, tx: AppState['transactions'][number]): number {
@@ -130,6 +134,7 @@ function stockFlowTwd(state: AppState, tx: AppState['transactions'][number]): nu
   if (tx.type !== 'buy' && tx.type !== 'sell' && tx.type !== 'new_position') return 0
   const c = state.holdings.find(h => h.symbol === tx.symbol)?.category
   if (c !== undefined && def.has(c)) return 0
+  if (c === undefined && tx.symbol && state.ladder?.peak_override?.def_symbols?.includes(tx.symbol)) return 0
   const fx = fxOn(state, tx.date)
   const raw = tx.type === 'new_position' ? (tx.shares ?? 0) * (tx.price ?? 0) : tx.amount
   const twd = tx.currency === 'USD' ? raw * fx : raw
@@ -157,6 +162,8 @@ export interface DrawdownStatus {
   high_date?: string
   /** 用了手動高點 */
   manual: boolean
+  /** 有填手動高點但沒採用，原因 */
+  manual_ignored?: string
 }
 
 /** 每週最後一張快照（週一為一週的開頭），再加上今天這個即時值。 */
@@ -173,6 +180,36 @@ function weeklyPoints(state: AppState): { date: string; value: number }[] {
   return [...byWeek.values()]
 }
 
+function firstSnapshotDate(state: AppState): string | undefined {
+  return (state.snapshots ?? []).reduce<string | undefined>((m, s) => (!m || s.date < m ? s.date : m), undefined)
+}
+
+/** 手動輸入歷史高點：金額是「現在的持股」在最高那時值多少，記下現在已登錄了多少買賣。 */
+export function makePeakOverride(state: AppState, value_twd: number, date: string): NonNullable<LadderSettings['peak_override']> {
+  const def = defensiveCategoryIds(state)
+  const def_symbols = state.holdings.filter(h => def.has(h.category)).map(h => h.symbol)
+  return { value_twd, date, recorded_flow: stockFlowsBetween(state, '', '9999-12-31'), def_symbols }
+}
+
+/**
+ * 換了高點的算法（手動高點、觀察區間）：手動高點有改、或算出來的高點變了，之前用舊高點判斷的階數就不算數，重新判斷；
+ * 高點沒變就保留這一輪碰過的最深階數。
+ */
+export function withPeakSettings(state: AppState, next: LadderSettings, today?: string): LadderSettings {
+  // 舊版存的手動高點只在原本的區間下算得對：改區間就清掉（跟舊版一樣），要用請重填
+  if (next.peak_override && next.peak_override.recorded_flow === undefined && next.lookback_months !== ladderOf(state).lookback_months) {
+    next = { ...next, peak_override: undefined }
+  }
+  const a = drawdownStatus(state, today)
+  const b = drawdownStatus({ ...state, ladder: next }, today)
+  const pa = ladderOf(state).peak_override
+  const pb = next.peak_override
+  const samePeak = pa?.value_twd === pb?.value_twd && pa?.date === pb?.date &&
+    (pa?.recorded_flow === undefined) === (pb?.recorded_flow === undefined) // 舊版存的重填一次，也要重新判斷
+  if (samePeak && a.ok === b.ok && Math.abs(a.high - b.high) < 1) return next
+  return { ...next, round_tier: 0, round_peak: undefined }
+}
+
 export function drawdownStatus(state: AppState, today?: string): DrawdownStatus {
   const L = ladderOf(state)
   const value = stockValueTwd(state)
@@ -184,27 +221,40 @@ export function drawdownStatus(state: AppState, today?: string): DrawdownStatus 
   let pts = weeklyPoints(state)
   // 高點只看最近 N 個月：太久以前的高點不算（0＝不限）。以最新一張快照的日期往前推。
   const months = L.lookback_months ?? 12
-  if (months > 0 && pts.length) {
-    const lastDate = new Date(pts[pts.length - 1].date + 'T00:00:00Z')
+  let startDate = ''
+  if (months > 0) {
+    const lastDate = new Date((pts.length ? pts[pts.length - 1].date : today ?? localDateStr()) + 'T00:00:00Z')
     lastDate.setUTCMonth(lastDate.getUTCMonth() - months)
-    const startDate = lastDate.toISOString().slice(0, 10)
+    startDate = lastDate.toISOString().slice(0, 10)
     pts = pts.filter(p => p.date >= startDate)
   }
   let high: number
   let highDate: string
   let cursor: string
-  // 手動高點如果比觀察區間還舊，就不採用（否則等於又回到「六年前的高點」）
-  const manual = !!L.peak_override && L.peak_override.value_twd > 0 &&
-    (months <= 0 || !pts.length || L.peak_override.date >= pts[0].date)
+  // 手動高點如果比觀察區間還舊，就不採用（否則等於又回到「六年前的高點」），並說明原因。
+  // 只比「幾個月」，不比第一筆紀錄的日期：剛開始用的人，高點本來就在第一筆紀錄之前。
+  const po = L.peak_override && L.peak_override.value_twd > 0 ? L.peak_override : undefined
+  const first = firstSnapshotDate(state)
+  const tooOld = !!po && po.date < startDate
+  // 舊版存的、日期又早於第一筆紀錄：分不出金額含不含後來的買進，猜錯會叫人多買，所以請使用者重填
+  const unclear = !!po && po.recorded_flow === undefined && months > 0 &&
+    (pts.length ? po.date < pts[0].date : !!first && po.date < first)
+  const manual = !!po && !tooOld && !unclear
+  const manualIgnored = !po || manual
+    ? undefined
+    : tooOld
+      ? `你填的高點日期 ${po.date} 超過最近 ${months} 個月，所以沒有採用。可以把上面的區間改長一點。`
+      : '之前填的手動高點沒有採用，請到「進階設定」重新填一次。'
 
   if (manual) {
-    const p = L.peak_override!
-    high = p.value_twd
+    const p = po!
+    // 填的金額已含填寫當下全部持股：先扣掉當時已登錄的買賣，下面再依日期加回來，新登錄的自然會多加
+    high = p.value_twd - (p.recorded_flow ?? 0)
     highDate = p.date
-    cursor = p.date
+    cursor = p.recorded_flow === undefined ? p.date : ''
     pts = pts.filter(x => x.date > p.date)
   } else {
-    if (pts.length < 2) return none('快照不到兩週，算不出高點。可以在下方手動輸入歷史高點。')
+    if (pts.length < 2) return { ...none('快照不到兩週，算不出高點。可以在下方手動輸入歷史高點。'), manual_ignored: manualIgnored }
     high = pts[0].value
     highDate = pts[0].date
     cursor = pts[0].date
@@ -220,7 +270,7 @@ export function drawdownStatus(state: AppState, today?: string): DrawdownStatus 
   high += flowsAfter(cursor, today ?? '9999-12-31')
   if (high <= 0) return none('高點算出來不合理，請手動輸入歷史高點。')
 
-  return { ok: true, value, high, drawdown: Math.min(0, value / high - 1), high_date: highDate, manual }
+  return { ok: true, value, high, drawdown: Math.min(0, value / high - 1), high_date: highDate, manual, manual_ignored: manualIgnored }
 }
 
 // ── 階數與目標比例 ───────────────────────────────────────────────────────────
@@ -304,15 +354,9 @@ export function ladderDefenseTarget(baseDefPct: number, tiers: LadderTier[], tie
 export function applyLadderTargets(state: AppState, tier: number): AppState {
   if (tier <= 0) return state
   const L = ladderOf(state)
-  const custom = L.tiers[Math.min(tier, L.tiers.length) - 1]?.targets
-  // 自訂比例合計不是 100 就不採用，退回自動算法，免得給出錯的買賣建議
-  if (custom && Math.abs(Object.values(custom).reduce((a, b) => a + b, 0) - 100) < 0.5) {
-    // 套用後各項目標合計必須跟原本一樣；缺桶、多桶（桶沒有持倉）都會對不上，這時退回自動算法
-    const applied = applyBucketTargets(state, custom)
-    const total = (st: AppState) =>
-      st.holdings.reduce((a, h) => a + h.target_pct, 0) + st.cash_accounts.reduce((a, c) => a + (c.target_pct ?? 0), 0)
-    if (Math.abs(total(applied) - total(state)) < 0.3) return applied
-  }
+  const custom = customOf(state, L.tiers[Math.min(tier, L.tiers.length) - 1])
+  // 自訂比例不能用就退回自動算法，免得給出錯的買賣建議（面板會顯示 customTargetsIssue 的原因）
+  if (custom && !customTargetsIssue(state, tier)) return applyBucketTargets(state, custom)
   const def = defensiveCategoryIds(state)
   const baseDef = defensiveTargetPct(state)
   const newDef = ladderDefenseTarget(baseDef, L.tiers, tier)
@@ -328,6 +372,61 @@ export function applyLadderTargets(state: AppState, tier: number): AppState {
     })),
     cash_accounts: state.cash_accounts.map(c => ({ ...c, target_pct: r2((c.target_pct ?? 0) * defScale) })),
   }
+}
+
+/** 這一階的自訂比例，去掉已經刪除的桶。 */
+function customOf(state: AppState, t: LadderTier | undefined): Record<string, number> | undefined {
+  if (!t?.targets) return undefined
+  const ids = new Set(getCategories(state).map(c => c.id))
+  return Object.fromEntries(Object.entries(t.targets).filter(([k]) => ids.has(k)))
+}
+
+/** 這一階的自訂比例為什麼不能用（null＝可以用，或根本沒有自訂）。 */
+export function customTargetsIssue(state: AppState, tier: number): string | null {
+  const L = ladderOf(state)
+  const custom = customOf(state, L.tiers[Math.min(tier, L.tiers.length) - 1])
+  if (tier <= 0 || !custom) return null
+  const sum = Object.values(custom).reduce((a, b) => a + b, 0)
+  if (Math.abs(sum - 100) > 0.301) return `各桶合計 ${sum.toFixed(1)}%，要 100%`
+  // 套用後各項目標合計必須跟原本一樣；缺桶、多桶（桶沒有持倉）都會對不上
+  const total = (st: AppState) =>
+    st.holdings.reduce((a, h) => a + h.target_pct, 0) + st.cash_accounts.reduce((a, c) => a + (c.target_pct ?? 0), 0)
+  const baseOk = Math.abs(total(state) - 100) <= 0.301
+  if (baseOk && Math.abs(total(applyBucketTargets(state, custom)) - sum) <= 0.301) return null
+  if (!baseOk) return `平常的目標比例合計是 ${total(state).toFixed(1)}%，要先調成 100%`
+  const cats = getCategories(state)
+  const cashId = (cats.find(c => c.is_cash)?.id ?? 'defensive') as string
+  const base: Record<string, number> = {}
+  for (const h of state.holdings) base[h.category] = (base[h.category] ?? 0) + h.target_pct
+  for (const c of state.cash_accounts) base[cashId] = (base[cashId] ?? 0) + (c.target_pct ?? 0)
+  const added = cats.find(c => (base[c.id] ?? 0) > 0 && custom[c.id] === undefined)
+  if (added) return `「${added.name}」這一桶還沒有填比例`
+  const empty = cats.find(c => (custom[c.id] ?? 0) > 0 && !((base[c.id] ?? 0) > 0))
+  if (empty) return `「${empty.name}」這一桶裡還沒有設目標比例的標的`
+  return '桶子有變動，跟之前填的對不上'
+}
+
+/**
+ * 表上這一階各桶要顯示的比例。有自訂就顯示使用者填的原值（還沒湊滿 100 也照樣顯示，才能一格一格改）；
+ * undefined＝這個桶還沒填。沒有自訂就是自動算的值。
+ */
+export function tierEditTargets(state: AppState, tier: number): Record<string, number | undefined> {
+  const L = ladderOf(state)
+  const custom = tier > 0 ? customOf(state, L.tiers[tier - 1]) : undefined
+  const auto = tierBucketTargets(state, tier)
+  return Object.fromEntries(getCategories(state).map(c => [
+    c.id,
+    custom ? (custom[c.id] ?? ((auto[c.id] ?? 0) > 0 ? undefined : 0)) : Math.round((auto[c.id] ?? 0) * 10) / 10,
+  ]))
+}
+
+/** 改表上某一桶的比例，回傳要存的自訂比例；沒有改變就回 null。 */
+export function editTierTarget(state: AppState, tier: number, cat: string, value: number): Record<string, number> | null {
+  const cur = tierEditTargets(state, tier)
+  if (cur[cat] === value) return null
+  const out: Record<string, number> = {}
+  for (const [k, v] of Object.entries({ ...cur, [cat]: value })) if (v !== undefined) out[k] = v
+  return out
 }
 
 /** 自訂檔位：每個桶直接指定目標比例，桶內各項目照原本的相對比例縮放。 */

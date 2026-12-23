@@ -10,8 +10,8 @@
 
 | 平台 | 版本 | 下載 |
 |------|------|------|
-| Windows 10 / 11 | v1.2.0 | [asset-dashboard_1.2.0_x64-setup.exe](https://github.com/Shiauka/asset-dashboard-tauri/releases/download/v1.2.0/asset-dashboard_1.2.0_x64-setup.exe) |
-| macOS（Apple 晶片） | v1.2.0 | [asset-dashboard_1.2.0_aarch64.dmg](https://github.com/Shiauka/asset-dashboard-tauri/releases/download/v1.2.0/asset-dashboard_1.2.0_aarch64.dmg) |
+| Windows 10 / 11 | v1.2.2 | [asset-dashboard_1.2.2_x64-setup.exe](https://github.com/Shiauka/asset-dashboard-tauri/releases/download/v1.2.2/asset-dashboard_1.2.2_x64-setup.exe) |
+| macOS（Apple 晶片） | v1.2.2 | [asset-dashboard_1.2.2_aarch64.dmg](https://github.com/Shiauka/asset-dashboard-tauri/releases/download/v1.2.2/asset-dashboard_1.2.2_aarch64.dmg) |
 
 所有版本：[Releases 頁面](https://github.com/Shiauka/asset-dashboard-tauri/releases)
 

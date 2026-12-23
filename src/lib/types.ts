@@ -118,7 +118,11 @@ export interface LadderSettings {
   manual_tier?: number | null      // 手動指定第幾階（0＝平時）；沒有／null＝依跌幅自動判斷
   round_peak?: { value_twd: number; date: string } // 這一輪起跌時固定住的高點（自動記；漲回退出線用它算，可以是「高過高點多少」）
   round_tier: number               // 這一輪已碰到的最深階數（自動記，也可手動改）
-  peak_override?: { value_twd: number; date: string }  // 手動輸入的歷史高點（持股市值）
+  // 手動輸入的歷史高點（持股市值）＝「填寫當下的持股」乘上最高那時的價格。
+  // recorded_flow：填寫當下已登錄買賣的淨額（已含在 value_twd 裡）。之後新登錄的才加進高點，不看交易日期，補記也算得對。
+  // def_symbols：填寫當下算防禦的標的，之後從持倉表刪掉也不會被當成持股。
+  // v1.2.1 以前存的沒有這兩個欄位
+  peak_override?: { value_twd: number; date: string; recorded_flow?: number; def_symbols?: string[] }
 }
 
 export interface AppState {

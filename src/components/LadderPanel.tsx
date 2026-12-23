@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import type { AppState, LadderSettings, LadderTier } from '@/lib/types'
 import {
-  ladderOf, exitPctOf, exitToOf, resolveExit, roundDrawdown, defensiveTargetPct, ladderDefenseTarget, tierBucketTargets, type DrawdownStatus,
+  ladderOf, exitPctOf, exitToOf, resolveExit, roundDrawdown, defensiveTargetPct, ladderDefenseTarget, tierBucketTargets, customTargetsIssue, tierEditTargets, editTierTarget, makePeakOverride, withPeakSettings, localDateStr, type DrawdownStatus,
 } from '@/lib/ladder'
 import { getCategories } from '@/lib/calc'
 
@@ -26,6 +26,7 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
   const [open, setOpen] = useState(false)
   const [peakStr, setPeakStr] = useState('')
   const [peakDate, setPeakDate] = useState('')
+  const [peakErr, setPeakErr] = useState('')
 
   const B = ({ children }: { children: React.ReactNode }) =>
     blurred ? <span className="blur-sm select-none">{children}</span> : <>{children}</>
@@ -48,9 +49,8 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
   const setBucket = (i: number, cat: string, v: string) => {
     const n = numOk(v)
     if (n === null) return
-    const cur = Object.fromEntries(Object.entries(tierBucketTargets(state, i + 1)).map(([k, x]) => [k, Math.round(x * 10) / 10]))
-    if (cur[cat] === n) return // 沒改就不動（免得自動算的階被存成自訂）
-    patchTier(i, { targets: { ...cur, [cat]: n } })
+    const targets = editTierTarget(state, i + 1, cat, n)
+    if (targets) patchTier(i, { targets }) // 沒改就不動（免得自動算的階被存成自訂）
   }
   const addTier = () => {
     const last = L.tiers[L.tiers.length - 1]
@@ -80,13 +80,17 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
   const pickMode = (t: number | null) =>
     onChange({ ...L, manual_tier: t, ...(t !== null ? { enabled: true } : {}) })
 
+  const setPeak = (peak_override: LadderSettings['peak_override']) => onChange(withPeakSettings(state, { ...L, peak_override }))
   const savePeak = () => {
     const n = parseFloat(peakStr) * 10000
-    if (!isFinite(n) || n <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(peakDate)) return
-    onChange({ ...L, peak_override: { value_twd: n, date: peakDate } })
+    if (!isFinite(n) || n <= 0) return setPeakErr('請填金額（單位是萬）')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(peakDate)) return setPeakErr('請選高點的日期')
+    if (peakDate > localDateStr()) return setPeakErr('日期不能是未來')
+    setPeakErr('')
+    setPeak(makePeakOverride(state, n, peakDate))
+    setPeakStr('')
+    setPeakDate('')
   }
-
-  const tierSum = (i: number) => Object.values(tierBucketTargets(state, i + 1)).reduce((a, b) => a + b, 0)
 
   return (
     <Card>
@@ -144,13 +148,15 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
           <select
             className="h-7 rounded border bg-background px-2"
             value={L.lookback_months ?? 12}
-            onChange={e => onChange({ ...L, lookback_months: parseInt(e.target.value, 10), peak_override: undefined })}
+            onChange={e => onChange(withPeakSettings(state, { ...L, lookback_months: parseInt(e.target.value, 10) }))}
           >
             {[3, 6, 9, 12, 18, 24, 36].map(m => <option key={m} value={m}>{m} 個月</option>)}
             <option value={0}>不限（全部歷史）</option>
           </select>
-          <span className="text-muted-foreground">的最高點（太久以前的高點不算）</span>
+          <span className="text-muted-foreground">的最高點（太久以前的高點不算；改區間可能會重新判斷階數）</span>
         </div>
+
+        {dd.manual_ignored && <p className="text-xs text-red-500">{dd.manual_ignored}</p>}
 
         {!dd.ok ? (
           <p className="text-sm text-amber-600">{dd.reason}{!manual && '　（也可以直接按上面的階數手動指定）'}</p>
@@ -216,9 +222,9 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
                 <td />
               </tr>
               {L.tiers.map((t, i) => {
-                const m = tierBucketTargets(state, i + 1)
-                const sum = tierSum(i)
-                const bad = !!t.targets && Math.abs(sum - 100) >= 0.5
+                const m = tierEditTargets(state, i + 1)
+                const issue = customTargetsIssue(state, i + 1)
+                const usedShown = t.targets ? Math.round((1 - (m[defId] ?? 0) / (baseDef || 1)) * 100) : t.used_pct
                 return (
                   <tr key={i} className="border-b align-top">
                     <td className="py-2">第 {i + 1} 階</td>
@@ -242,19 +248,18 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
                       </select>
                     </td>
                     <td className="text-right">
-                      <Input key={`u${i}-${t.used_pct}-${!!t.targets}`} type="number" className="w-16 h-7 ml-auto" defaultValue={t.targets ? Math.round((1 - (m[defId] ?? 0) / (baseDef || 1)) * 100) : t.used_pct}
+                      <Input key={`u${i}-${usedShown}-${!!t.targets}`} type="number" className="w-16 h-7 ml-auto" defaultValue={usedShown}
                         onBlur={e => {
                           const n = numOk(e.target.value)
-                          const shown = t.targets ? Math.round((1 - (m[defId] ?? 0) / (baseDef || 1)) * 100) : t.used_pct
-                          if (n === null || n === shown) return
+                          if (n === null || n === usedShown) return
                           const { targets: _x, ...rest } = t
                           onChange({ ...L, tiers: L.tiers.map((x, j) => (j === i ? { ...rest, used_pct: n } : x)) })
                         }} />
                     </td>
                     {cats.map(c => (
                       <td key={c.id} className="text-right">
-                        <Input key={`b${i}-${c.id}-${(m[c.id] ?? 0).toFixed(1)}`} type="number" className="w-16 h-7 ml-auto" defaultValue={Math.round((m[c.id] ?? 0) * 10) / 10}
-                          onBlur={e => setBucket(i, c.id, e.target.value)} />
+                        <Input key={`b${i}-${c.id}-${m[c.id] ?? ''}`} type="number" className="w-16 h-7 ml-auto" placeholder="未填" defaultValue={m[c.id] ?? ''}
+                          onBlur={e => { if (numOk(e.target.value) === null) e.target.value = String(m[c.id] ?? ''); else setBucket(i, c.id, e.target.value) }} />
                       </td>
                     ))}
                     <td className="text-center py-2">
@@ -264,8 +269,8 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
                           ? <Badge variant="outline" className="text-xs">曾跌到</Badge>
                           : null}
                       {t.targets && (
-                        <div className={`text-[10px] mt-1 ${bad ? 'text-red-500' : 'text-muted-foreground'}`}>
-                          自訂 合計 {sum.toFixed(1)}%{bad && '（要 100，否則這階改用自動算）'}
+                        <div className={`text-[10px] mt-1 ${issue ? 'text-red-500' : 'text-muted-foreground'}`}>
+                          {issue ? `自訂比例沒有採用，先用自動算：${issue}。` : `自訂 合計 ${Object.values(m).reduce<number>((a, b) => a + (b ?? 0), 0).toFixed(1)}%`}
                           <button className="underline ml-1" onClick={() => { const { targets: _x, ...rest } = t; onChange({ ...L, tiers: L.tiers.map((x, j) => (j === i ? rest : x)) }) }}>改回自動</button>
                         </div>
                       )}
@@ -349,16 +354,20 @@ export default function LadderPanel({ state, dd, tier, reached, blurred, onChang
                 <Button variant="outline" size="sm" onClick={() => onChange({ ...L, round_tier: 0, round_peak: undefined })}>重設（這次下跌重新算）</Button>
               </div>
               <div className="flex items-center gap-2 text-xs flex-wrap">
-                <span>手動歷史高點（持股市值）</span>
+                <span>手動歷史高點（{L.basis === 'total' ? '總資產，扣掉緊急備用金' : '持股市值'}）</span>
                 <Input type="number" className="w-24 h-7" placeholder="萬" value={peakStr} onChange={e => setPeakStr(e.target.value)} />
                 <span>萬，日期</span>
-                <Input className="w-32 h-7" placeholder="YYYY-MM-DD" value={peakDate} onChange={e => setPeakDate(e.target.value)} />
+                <Input type="date" className="w-36 h-7" max={localDateStr()} value={peakDate} onChange={e => setPeakDate(e.target.value)} />
                 <Button variant="outline" size="sm" onClick={savePeak}>採用</Button>
                 {L.peak_override && (
-                  <Button variant="ghost" size="sm" onClick={() => onChange({ ...L, peak_override: undefined })}>改回自動</Button>
+                  <Button variant="ghost" size="sm" onClick={() => setPeak(undefined)}>改回自動</Button>
                 )}
               </div>
+              {peakErr && <p className="text-xs text-red-500">{peakErr}</p>}
               <p className="text-xs text-muted-foreground">
+                {L.basis === 'total'
+                  ? '剛開始用的人請填一次：最高那時的總資產（股票、債券、現金都算，扣掉緊急備用金），日期填最高的那一天。'
+                  : '剛開始用的人請填一次：把每一檔「現在的股數 × 最高那時的價格」加起來，日期填最高的那一天。'}
                 高點預設從快照自動算（每週最後一天的持股市值，加上高點之後買賣持股的淨額）。快照不夠長，或你知道真正的高點，就手動輸入。
               </p>
             </div>

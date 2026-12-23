@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { roundDrawdown, ladderOf, drawdownStatus, tierReached, effectiveTier, applyLadderTargets, DEFAULT_LADDER, ladderDefenseTarget, makeRoundPeak, localDateStr } from './ladder'
-import { categorySummaries } from './calc'
+import { roundDrawdown, ladderOf, drawdownStatus, tierReached, effectiveTier, applyLadderTargets, DEFAULT_LADDER, ladderDefenseTarget, makeRoundPeak, localDateStr, makePeakOverride, withPeakSettings, customTargetsIssue, tierEditTargets, editTierTarget } from './ladder'
+import { categorySummaries, getCategories } from './calc'
 import type { AppState } from './types'
 
 function mk(): AppState {
@@ -195,5 +195,202 @@ describe('審查後修正', () => {
     expect(total(applyLadderTargets(s, 1))).toBeCloseTo(base, 1)
     s.ladder = { ...DEFAULT_LADDER, tiers: [{ drawdown_pct: 15, used_pct: 20, targets: { core: 84, defensive: 16 } }] }
     expect(total(applyLadderTargets(s, 1))).toBeCloseTo(base, 1)
+  })
+})
+
+describe('v1.2.2：手動高點', () => {
+  const today = '2026-12-29'
+  const hold = (date: string, a: number) => ({ date, total_twd: 0, holdings_twd: { A: a }, holdings_shares: { A: 1 } })
+  const at = (s: AppState, v: number, date: string) => {
+    s.ladder = { ...ladderOf(s), peak_override: makePeakOverride(s, v, date) }
+    return drawdownStatus(s, today)
+  }
+  it('剛裝好、還沒有任何紀錄：填真正的高點日就會採用', () => {
+    const s = mk() // 現值 800
+    expect(drawdownStatus(s, today).ok).toBe(false)
+    const dd = at(s, 1000, '2026-10-06')
+    expect(dd.manual).toBe(true)
+    expect(dd.manual_ignored).toBeUndefined()
+    expect(dd.drawdown).toBeCloseTo(-0.2, 5)
+    expect(dd.high_date).toBe('2026-10-06')
+  })
+  it('用了一兩週、高點日早於第一筆紀錄：不再被忽略', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-15', 800), hold('2026-12-22', 800), hold(today, 800)] as never
+    expect(drawdownStatus(s, today).drawdown).toBeCloseTo(0, 5)
+    expect(at(s, 1000, '2026-10-06').drawdown).toBeCloseTo(-0.2, 5)
+  })
+  it('當天新增的持股不會被重複加進高點，填完之後才買的要加', () => {
+    const s = mk(); s.snapshots = [hold(today, 800)] as never
+    s.transactions = [{ id: 'n', date: today, type: 'new_position', symbol: 'A', shares: 1, price: 800, currency: 'TWD', amount: 0 }] as never
+    expect(at(s, 1000, '2026-10-06').high).toBeCloseTo(1000, 5)
+    s.transactions.push({ id: 'b', date: today, type: 'buy', symbol: 'A', amount: 200, currency: 'TWD' } as never)
+    s.holdings[0].price = 1000
+    expect(drawdownStatus(s, today).high).toBeCloseTo(1200, 5)
+    s.transactions.push({ id: 'c', date: '2027-01-05', type: 'buy', symbol: 'A', amount: 100, currency: 'TWD' } as never)
+    expect(drawdownStatus(s, '2027-01-05').high).toBeCloseTo(1300, 5)
+  })
+  it('補記安裝以前的舊交易，不影響高點', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-22', 800)] as never
+    s.transactions = [{ id: 'o', date: '2026-11-01', type: 'buy', symbol: 'A', amount: 300, currency: 'TWD' }] as never
+    expect(at(s, 1000, '2026-10-06').high).toBeCloseTo(1000, 5)
+  })
+  it('高點日前後差一天，結果要一樣（已登錄的買進不重複加）', () => {
+    const s = mk(); s.snapshots = [hold('2026-09-01', 700), hold('2026-12-22', 800)] as never
+    s.transactions = [{ id: 'o', date: '2026-11-01', type: 'buy', symbol: 'A', amount: 300, currency: 'TWD' }] as never
+    for (const d of ['2026-08-31', '2026-09-01', '2026-10-06']) expect(at(s, 1000, d).high, d).toBeCloseTo(1000, 5)
+  })
+  it('填完才補記前幾天的買進、或把日期改早：都照樣加', () => {
+    for (const d of [today, '2026-12-28', '2026-12-18', '2026-11-01', '2026-10-01']) {
+      const s = mk(); s.snapshots = [hold('2026-12-15', 800), hold('2026-12-22', 800)] as never
+      at(s, 1000, '2026-10-06')
+      s.transactions = [{ id: 'l', date: d, type: 'buy', symbol: 'A', amount: 200, currency: 'TWD' }] as never
+      s.holdings[0].price = 1000
+      const dd = drawdownStatus(s, today)
+      expect(dd.high, d).toBeCloseTo(1200, 5)
+      expect(dd.drawdown, d).toBeCloseTo(-1 / 6, 5)
+    }
+  })
+  it('高點日之後、填寫之前的快照更高：以快照為準', () => {
+    const s = mk(); s.snapshots = [hold('2026-11-02', 1500), hold('2026-12-22', 800)] as never
+    expect(at(s, 1000, '2026-10-06').high).toBeCloseTo(1500, 5)
+  })
+  it('改觀察區間再改回來：不會卡在最深階', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-15', 800), hold('2026-12-22', 800)] as never
+    at(s, 1500, '2024-01-20')
+    s.ladder = { ...withPeakSettings(s, { ...ladderOf(s), lookback_months: 0 }, today) }
+    expect(effectiveTier(s, drawdownStatus(s, today))).toBe(3)
+    s.ladder = { ...s.ladder, round_tier: 3, round_peak: { value_twd: 1500, date: '2026-12-28' } } // 畫面會自動記下
+    s.ladder = withPeakSettings(s, { ...ladderOf(s), lookback_months: 12 }, today)
+    expect(effectiveTier(s, drawdownStatus(s, today))).toBe(0)
+  })
+  it('重填同一個高點、或改區間但高點沒變：保留碰過的最深階', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-15', 800), hold('2026-12-22', 800)] as never
+    at(s, 1000, '2026-10-06')
+    s.ladder = { ...s.ladder!, round_tier: 2, round_peak: { value_twd: 1000, date: '2026-12-01' } }
+    expect(withPeakSettings(s, { ...s.ladder, peak_override: makePeakOverride(s, 1000, '2026-10-06') }, today).round_tier).toBe(2)
+    expect(withPeakSettings(s, { ...s.ladder, lookback_months: 6 }, today).round_tier).toBe(2)
+    expect(withPeakSettings(s, { ...s.ladder, peak_override: makePeakOverride(s, 1300, '2026-10-06') }, today).round_tier).toBe(0)
+  })
+  it('超過觀察區間：不採用，而且說明原因；區間改長就採用', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-15', 800), hold('2026-12-22', 800)] as never
+    const dd = at(s, 5000, '2020-01-20')
+    expect(dd.manual).toBe(false)
+    expect(dd.manual_ignored).toContain('超過最近 12 個月')
+    s.ladder = { ...ladderOf(s), lookback_months: 0 }
+    expect(drawdownStatus(s, today).drawdown).toBeCloseTo(-0.84, 5)
+  })
+  it('舊版存的高點：早於第一筆紀錄就請使用者重填，不自己猜', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-10', 400), hold('2026-12-22', 800)] as never
+    s.transactions = [{ id: 'o', date: '2026-12-12', type: 'buy', symbol: 'A', amount: 400, currency: 'TWD' }] as never
+    s.ladder = { ...DEFAULT_LADDER, peak_override: { value_twd: 1000, date: '2026-10-06' } }
+    const dd = drawdownStatus(s, today)
+    expect(dd.manual).toBe(false)
+    expect(dd.drawdown).toBeCloseTo(0, 5)
+    expect(dd.manual_ignored).toContain('重新填一次')
+    expect(at(s, 1000, '2026-10-06').drawdown).toBeCloseTo(-0.2, 5)
+  })
+  it('舊版存的高點：落在第一週內、舊版沒採用的，也請使用者重填', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-14', 400), hold('2026-12-20', 800), hold('2026-12-23', 800)] as never
+    s.transactions = [{ id: 'o', date: '2026-12-17', type: 'buy', symbol: 'A', amount: 400, currency: 'TWD' }] as never
+    s.ladder = { ...DEFAULT_LADDER, peak_override: { value_twd: 1000, date: '2026-12-15' } }
+    const dd = drawdownStatus(s, today)
+    expect(dd.drawdown).toBeCloseTo(0, 5)
+    expect(dd.manual_ignored).toContain('重新填一次')
+  })
+  it('使用前的美元買進：高點不會跟著每天匯率跑', () => {
+    const s = mk(); s.exchange_rate = 32
+    s.snapshots = [{ ...hold('2026-12-15', 800), exchange_rate: 32 }, { ...hold('2026-12-22', 800), exchange_rate: 32 }] as never
+    s.transactions = [{ id: 'u', date: '2023-05-01', type: 'buy', symbol: 'A', amount: 20, currency: 'USD' }] as never
+    at(s, 1000, '2026-10-06')
+    for (const fx of [28, 30, 35]) { s.exchange_rate = fx; expect(drawdownStatus(s, today).high, String(fx)).toBeCloseTo(1000, 5) }
+  })
+  it('填完後從持倉表刪掉防禦標的：高點不跳動', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-15', 800), hold('2026-12-22', 800)] as never
+    s.transactions = [{ id: 'd1', date: '2026-01-05', type: 'buy', symbol: 'S', amount: 500, currency: 'TWD' }, { id: 'd2', date: '2026-02-05', type: 'sell', symbol: 'S', amount: 700, currency: 'TWD' }] as never
+    at(s, 1000, '2026-10-06')
+    s.holdings = s.holdings.filter(h => h.symbol !== 'S')
+    expect(drawdownStatus(s, today).high).toBeCloseTo(1000, 5)
+  })
+  it('舊版存的高點、區間選「不限」：升級後結果不變；改區間就清掉', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-15', 800), hold('2026-12-22', 800)] as never
+    s.ladder = { ...DEFAULT_LADDER, lookback_months: 0, peak_override: { value_twd: 1000, date: '2026-10-06' } }
+    expect(drawdownStatus(s, today).drawdown).toBeCloseTo(-0.2, 5)
+    expect(withPeakSettings(s, { ...s.ladder, lookback_months: 12 }, today).peak_override).toBeUndefined()
+    const n = { ...s.ladder, peak_override: makePeakOverride(s, 1000, '2026-10-06') }
+    expect(withPeakSettings({ ...s, ladder: n }, { ...n, lookback_months: 12 }, today).peak_override).toBeDefined()
+  })
+  it('改回自動、或更正高點：重新判斷階數', () => {
+    const s = mk(); s.snapshots = [hold('2026-12-15', 800), hold('2026-12-22', 800)] as never
+    s.ladder = { ...DEFAULT_LADDER, round_tier: 3, round_peak: { value_twd: 1800, date: '2026-12-01' }, peak_override: { value_twd: 1800, date: '2026-10-06' } }
+    expect(withPeakSettings(s, { ...s.ladder, peak_override: undefined }, today).round_tier).toBe(0)
+  })
+  it('舊版存的高點：在紀錄範圍內，升級後結果不變', () => {
+    const s = mk(); s.snapshots = [hold('2026-09-01', 700), hold('2026-12-22', 800)] as never
+    s.transactions = [{ id: 'o', date: '2026-11-01', type: 'buy', symbol: 'A', amount: 300, currency: 'TWD' }] as never
+    s.ladder = { ...DEFAULT_LADDER, peak_override: { value_twd: 1000, date: '2026-10-06' } }
+    expect(drawdownStatus(s, today).high).toBeCloseTo(1300, 5)
+  })
+})
+
+describe('v1.2.2：自訂各桶比例', () => {
+  const edit = (s: AppState, tier: number, cat: string, v: number) => {
+    const targets = editTierTarget(s, tier, cat, v)!
+    s.ladder = { ...ladderOf(s), tiers: ladderOf(s).tiers.map((t, i) => (i === tier - 1 ? { ...t, targets } : t)) }
+  }
+  const pct = (s: AppState, key: string) => categorySummaries(applyLadderTargets(s, 1)).find(c => c.key === key)!.target_pct
+  it('一格一格改：第一格不會被蓋掉，湊滿 100 才採用', () => {
+    const s = mk()
+    edit(s, 1, 'core', 90)
+    expect(tierEditTargets(s, 1)).toMatchObject({ core: 90, defensive: 16 })
+    expect(customTargetsIssue(s, 1)).toContain('106.0%')
+    expect(pct(s, 'core')).toBeCloseTo(84) // 還沒湊滿，先用自動
+    edit(s, 1, 'defensive', 10)
+    expect(customTargetsIssue(s, 1)).toBeNull()
+    expect(pct(s, 'core')).toBeCloseTo(90)
+    expect(pct(s, 'defensive')).toBeCloseTo(10)
+  })
+  it('沒有改值不會變成自訂', () => {
+    expect(editTierTarget(mk(), 1, 'core', 84)).toBeNull()
+  })
+  it('自訂後新增桶子並放進標的：說明是哪一桶沒填，填了就恢復採用', () => {
+    const s = mk()
+    edit(s, 1, 'core', 90); edit(s, 1, 'defensive', 10)
+    s.categories = [...getCategories(s), { id: 'x', name: '債券', color: '#000', target_pct: 0, order: 9 }]
+    expect(customTargetsIssue(s, 1)).toBeNull() // 空桶不影響
+    s.holdings = [{ ...s.holdings[0], target_pct: 60 }, { ...s.holdings[0], symbol: 'X', category: 'x', target_pct: 20 }, s.holdings[1]]
+    expect(customTargetsIssue(s, 1)).toContain('債券')
+    expect(tierEditTargets(s, 1).x).toBeUndefined()
+    edit(s, 1, 'x', 20); edit(s, 1, 'core', 70)
+    expect(customTargetsIssue(s, 1)).toBeNull()
+    expect(pct(s, 'x')).toBeCloseTo(20)
+    expect(pct(s, 'defensive')).toBeCloseTo(10)
+  })
+  it('平常目標合計不是 100：說清楚', () => {
+    const s = mk(); s.holdings[0].target_pct = 75
+    edit(s, 1, 'core', 90); edit(s, 1, 'defensive', 10)
+    expect(customTargetsIssue(s, 1)).toContain('95.0%')
+  })
+  it('合計差一點點：說實際合計，不亂講原因', () => {
+    const s = mk()
+    edit(s, 1, 'core', 89.6); edit(s, 1, 'defensive', 10)
+    expect(customTargetsIssue(s, 1)).toContain('99.6%')
+    edit(s, 1, 'core', 89.8)
+    expect(customTargetsIssue(s, 1)).toBeNull()
+  })
+  it('刪掉的桶不會留在合計裡', () => {
+    const s = mk()
+    s.ladder = { ...DEFAULT_LADDER, tiers: [{ drawdown_pct: 15, used_pct: 20, targets: { core: 90, defensive: 10, gone: 5 } }] }
+    expect(customTargetsIssue(s, 1)).toBeNull()
+    expect(pct(s, 'defensive')).toBeCloseTo(10)
+  })
+  it('2、5、8、12 桶都能自訂', () => {
+    for (const n of [2, 5, 8, 12]) {
+      const s = mk(); const k = n - 1
+      s.categories = [...Array.from({ length: k }, (_, i) => ({ id: 'b' + i, name: '桶' + i, color: '#000', target_pct: 0, order: i })), { id: 'defensive', name: '防禦', color: '#000', target_pct: 20, order: k, is_cash: true }]
+      s.holdings = [...Array.from({ length: k }, (_, i) => ({ ...s.holdings[0], symbol: 'S' + i, category: 'b' + i, target_pct: 80 / k })), s.holdings[1]]
+      s.categories.forEach((c, i) => edit(s, 1, c.id, c.id === 'defensive' ? 12 : i === 0 ? 88 - (k - 1) * 3 : 3))
+      expect(customTargetsIssue(s, 1), `${n} 桶`).toBeNull()
+      expect(pct(s, 'defensive')).toBeCloseTo(12, 1)
+    }
   })
 })
